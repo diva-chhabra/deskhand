@@ -20,7 +20,7 @@ function TaskRow({ t, right }: { t: Summary; right: React.ReactNode }) {
     <Link href={`/tasks/${t.id}`} className="card flex items-start justify-between gap-4 p-5 transition-colors hover:border-accent">
       <div className="min-w-0 space-y-2">
         <div className="font-semibold">{t.title}</div>
-        <div className="text-sm text-muted">{t.categoryName} · about {t.estimatedHours} h · updated {timeAgo(t.updatedAt)}</div>
+        <div className="text-sm text-muted">{t.fieldName} · {t.categoryName} · about {t.estimatedHours} h · updated {timeAgo(t.updatedAt)}</div>
         <StackTags stacks={t.stacks} />
       </div>
       <div className="flex shrink-0 flex-col items-end gap-2">{right}</div>

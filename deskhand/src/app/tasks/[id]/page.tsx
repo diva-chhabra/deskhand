@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { catalogItem, formatUSD, formatUSDShort, parseStacks } from "@/lib/catalog";
+import { catalogItem, fieldOfTask, formatUSD, formatUSDShort, parseStacks } from "@/lib/catalog";
 import { getCandidates, getTaskFor } from "@/lib/service";
 import { requireUser } from "@/lib/session";
 import { MAX_REVISIONS, computeFees } from "@/lib/tasks";
@@ -25,7 +25,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-3">
           <StatusBadge status={task.status} />
-          <span className="text-sm text-muted">{catalogItem(task.category)?.name} · about {task.estimatedHours} h{task.budgetCents ? ` · budget ${formatUSDShort(task.budgetCents)}` : ""}</span>
+          <span className="text-sm text-muted">{fieldOfTask(task.category)?.name} · {catalogItem(task.category)?.name} · about {task.estimatedHours} h{task.budgetCents ? ` · budget ${formatUSDShort(task.budgetCents)}` : ""}</span>
         </div>
         <h1 className="font-display text-3xl font-semibold tracking-tight">{task.title}</h1>
         <StackTags stacks={parseStacks(task.stacks)} />
@@ -34,12 +34,12 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
       {candidates.length > 0 && (
         <section className="space-y-4">
           <div>
-            <h2 className="text-xl font-semibold">Choose who does it</h2>
-            <p className="text-sm text-muted">Our pick is first, based on stack fit, reviews, track record and price. Everyone below can do it too.</p>
+            <h2 className="text-xl font-semibold">Choose your {fieldOfTask(task.category)?.pro.toLowerCase() ?? "professional"}</h2>
+            <p className="text-sm text-muted">Our pick is first, based on skills, reviews, track record and price. Everyone below can do it too.</p>
           </div>
           {candidates.map((c, i) => (
             <div key={c.developer.id} className="space-y-4">
-              {i === 1 && <h3 className="pt-2 font-semibold">Other developers who can do this ({candidates.length - 1})</h3>}
+              {i === 1 && <h3 className="pt-2 font-semibold">Other professionals who can do this ({candidates.length - 1})</h3>}
               <DeveloperChoice
                 dev={c.developer}
                 costCents={c.estimatedCostCents}
@@ -56,7 +56,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
         </section>
       )}
       {isClient && task.status === "OPEN" && candidates.length === 0 && (
-        <p className="card p-5 text-muted">No available developers cover this stack yet. Try adding a related stack, or check back soon.</p>
+        <p className="card p-5 text-muted">Nobody available has these skills yet. Try choosing fewer or related skills, or check back soon.</p>
       )}
 
       <div className="grid gap-8 lg:grid-cols-[1fr_340px]">
@@ -74,7 +74,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
 
           {task.prUrl && (
             <section className="card space-y-1 border-accent p-5">
-              <div className="text-xs font-semibold tracking-wide text-accent-dark">PULL REQUEST</div>
+              <div className="text-xs font-semibold tracking-wide text-accent-dark">DELIVERED WORK</div>
               <a href={task.prUrl} target="_blank" rel="noreferrer" className="break-all font-mono text-sm text-accent hover:underline">{task.prUrl}</a>
               <div className="text-xs text-muted">Revisions used: {task.revisionsUsed} of {MAX_REVISIONS}</div>
             </section>
@@ -116,7 +116,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
 
           <div className="card space-y-1 p-5 text-sm">
             <div><span className="text-muted">Client:</span> {task.client.name}</div>
-            <div><span className="text-muted">Developer:</span> {task.developer ? task.developer.name : "not chosen yet"}</div>
+            <div><span className="text-muted">Professional:</span> {task.developer ? task.developer.name : "not chosen yet"}</div>
             {task.dueAt && <div><span className="text-muted">Due:</span> {task.dueAt.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</div>}
           </div>
 

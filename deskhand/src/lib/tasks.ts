@@ -1,9 +1,13 @@
 // Task lifecycle rules, fees and developer recommendations. Pure functions: no database
 // access, so they are easy to test (see tests/tasks.test.ts).
 //
-// Flow: the client posts a brief -> sees a recommended developer plus every other eligible one
-// -> hires one (escrow funded at rate x estimated hours) -> the developer accepts or declines
-// -> works and submits a PR -> the client approves (payment released) or asks for changes.
+// Flow: the client posts a brief in a category -> sees a recommended professional plus every other
+// eligible one -> hires one (escrow funded at rate x estimated hours) -> the professional accepts or
+// declines -> does the work and submits a link to it -> the client approves (payment released) or asks
+// for changes.
+//
+// Naming: role "DEVELOPER" in the database means a professional in any category (accountant,
+// planner, developer...). "stacks" means the skills a professional or task needs.
 
 export const TASK_STATUSES = [
   "OPEN", // posted; the client is choosing a developer
@@ -24,7 +28,7 @@ export const AUTO_APPROVE_HOURS = 72;
 export const CLIENT_FEE_RATE = 0.1; // added on top of the price, paid by the client
 export const DEVELOPER_FEE_RATE = 0.1; // taken from the developer's payout
 
-export type Candidate = { id: string; role: Role; stacks: string[]; hourlyRateCents: number; available: boolean };
+export type Candidate = { id: string; role: Role; stacks: string[]; hourlyRateCents: number; available: boolean; approved: boolean };
 
 export type TaskAction =
   | { type: "hire"; developer: Candidate }
@@ -70,15 +74,25 @@ export type ActionResult =
 
 const fail = (error: string): ActionResult => ({ ok: false, error });
 
-export function isValidPrUrl(url: string): boolean {
-  // GitHub, GitLab or Bitbucket pull/merge request links.
-  return /^https:\/\/(github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+|gitlab\.com\/.+\/-\/merge_requests\/\d+|bitbucket\.org\/[\w.-]+\/[\w.-]+\/pull-requests\/\d+)\/?$/.test(
-    url.trim(),
-  );
+/** The finished work is shared as a secure link: a pull request, a Google Drive or Dropbox file, a shared doc... */
+export function isValidDeliveryUrl(url: string): boolean {
+  try {
+    const u = new URL(url.trim());
+    return u.protocol === "https:" && u.hostname.includes(".") && !u.username && !u.password && url.trim().length <= 2000;
+  } catch {
+    return false;
+  }
 }
 
 export function isEligible(dev: Candidate, taskStacks: string[], clientId?: string): boolean {
-  return dev.role === "DEVELOPER" && dev.available && dev.hourlyRateCents > 0 && dev.id !== clientId && matchScore(dev.stacks, taskStacks) > 0;
+  return (
+    dev.role === "DEVELOPER" &&
+    dev.approved &&
+    dev.available &&
+    dev.hourlyRateCents > 0 &&
+    dev.id !== clientId &&
+    matchScore(dev.stacks, taskStacks) > 0
+  );
 }
 
 export function applyAction(task: TaskSnapshot, action: TaskAction, actor: Actor, now = new Date()): ActionResult {
@@ -89,22 +103,22 @@ export function applyAction(task: TaskSnapshot, action: TaskAction, actor: Actor
     case "hire": {
       if (!isClient) return fail("Only the client can hire for this task.");
       if (task.status !== "OPEN") return fail("Someone is already hired for this task.");
-      if (!isEligible(action.developer, task.stacks, task.clientId)) return fail("That developer isn't available for this task's stack.");
+      if (!isEligible(action.developer, task.stacks, task.clientId)) return fail("That professional isn't available for this task's skills.");
       const priceCents = action.developer.hourlyRateCents * task.estimatedHours;
       return {
         ok: true,
         patch: { status: "OFFERED", developerId: action.developer.id, hourlyRateCents: action.developer.hourlyRateCents, priceCents, offeredAt: now },
         payment: { kind: "hold", priceCents },
-        note: "hired a developer; escrow funded",
+        note: "hired a professional; escrow funded",
       };
     }
     case "accept": {
-      if (!isDeveloper) return fail("Only the hired developer can accept.");
+      if (!isDeveloper) return fail("Only the hired professional can accept.");
       if (task.status !== "OFFERED") return fail("There's no offer to accept.");
       return { ok: true, patch: { status: "CLAIMED", claimedAt: now }, payment: null, note: "accepted the task" };
     }
     case "decline": {
-      if (!isDeveloper) return fail("Only the hired developer can decline.");
+      if (!isDeveloper) return fail("Only the hired professional can decline.");
       if (task.status !== "OFFERED") return fail("There's no offer to decline.");
       return {
         ok: true,
@@ -114,10 +128,10 @@ export function applyAction(task: TaskSnapshot, action: TaskAction, actor: Actor
       };
     }
     case "submit": {
-      if (!isDeveloper) return fail("Only the hired developer can submit work.");
+      if (!isDeveloper) return fail("Only the hired professional can submit work.");
       if (task.status !== "CLAIMED" && task.status !== "CHANGES_REQUESTED") return fail("There's nothing to submit right now.");
-      if (!isValidPrUrl(action.prUrl)) return fail("Enter a link to a GitHub, GitLab or Bitbucket pull request.");
-      return { ok: true, patch: { status: "SUBMITTED", prUrl: action.prUrl.trim(), submittedAt: now }, payment: null, note: "submitted a pull request" };
+      if (!isValidDeliveryUrl(action.prUrl)) return fail("Add a secure link (https://...) to the finished work, e.g. a shared Google Drive file or a pull request.");
+      return { ok: true, patch: { status: "SUBMITTED", prUrl: action.prUrl.trim(), submittedAt: now }, payment: null, note: "submitted the finished work" };
     }
     case "requestChanges": {
       if (!isClient) return fail("Only the client can request changes.");
@@ -132,7 +146,7 @@ export function applyAction(task: TaskSnapshot, action: TaskAction, actor: Actor
     }
     case "dispute": {
       if (!isClient) return fail("Only the client can open a dispute.");
-      if (task.status !== "SUBMITTED") return fail("You can only dispute a submitted PR.");
+      if (task.status !== "SUBMITTED") return fail("You can only dispute submitted work.");
       if (task.revisionsUsed < MAX_REVISIONS) return fail("Request changes first; disputes open after all revisions are used.");
       return { ok: true, patch: { status: "DISPUTED" }, payment: null, note: "opened a dispute; a senior reviewer will decide" };
     }
@@ -142,7 +156,7 @@ export function applyAction(task: TaskSnapshot, action: TaskAction, actor: Actor
       if (task.status === "OFFERED") {
         return { ok: true, patch: { status: "CANCELLED", closedAt: now }, payment: { kind: "refund" }, note: "cancelled the task; escrow refunded" };
       }
-      return fail("Tasks can only be cancelled before the developer starts.");
+      return fail("Tasks can only be cancelled before the professional starts.");
     }
   }
 }
@@ -220,8 +234,10 @@ export function rankDevelopers<D extends DeveloperStats>(
     const reasons: string[] = [];
     reasons.push(
       matchedStacks.length === task.stacks.length
-        ? `Covers all ${task.stacks.length === 1 ? "of your stack" : `${task.stacks.length} of your stacks`} (${matchedStacks.join(", ")})`
-        : `Covers ${matchedStacks.join(", ")}`,
+        ? task.stacks.length === 1
+          ? `Has the skill you need (${matchedStacks[0]})`
+          : `Has all ${task.stacks.length} skills you need (${matchedStacks.join(", ")})`
+        : `Has ${matchedStacks.join(", ")}`,
     );
     if (d.reviewCount > 0 && d.avgRating != null) reasons.push(`Rated ${d.avgRating.toFixed(1)} from ${d.reviewCount} review${d.reviewCount === 1 ? "" : "s"}`);
     else reasons.push("New on Deskhand: passed the trial task, no client reviews yet");
@@ -235,10 +251,10 @@ export function rankDevelopers<D extends DeveloperStats>(
 }
 
 export const STATUS_LABEL: Record<TaskStatus, string> = {
-  OPEN: "Choosing a developer",
-  OFFERED: "Waiting for the developer to accept",
+  OPEN: "Choosing a professional",
+  OFFERED: "Waiting for the professional to accept",
   CLAIMED: "In progress",
-  SUBMITTED: "PR ready for review",
+  SUBMITTED: "Work ready for review",
   CHANGES_REQUESTED: "Changes requested",
   APPROVED: "Approved and paid",
   DISPUTED: "In dispute",

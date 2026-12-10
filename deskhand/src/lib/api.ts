@@ -1,12 +1,10 @@
 // Helpers for the mobile JSON API under /api/v1.
-// The app sends `Authorization: Bearer <token>`; the token is the same signed value
-// the website keeps in its cookie (see session.ts).
+// The app sends `Authorization: Bearer <token>`, a session token from /api/v1/auth/login,
+// /api/v1/auth/signup or Google sign-in. Tokens are checked against the sessions table.
 
-import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { users, type User } from "@/db/schema";
-import { db } from "./db";
-import { decodeSession } from "./session";
+import type { User } from "@/db/schema";
+import { userFromSessionToken } from "./auth";
 
 export function json(data: unknown, status = 200) {
   return NextResponse.json(data, { status });
@@ -16,12 +14,13 @@ export function error(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
 }
 
-export async function apiUser(req: Request): Promise<User | null> {
+export function bearer(req: Request): string | undefined {
   const header = req.headers.get("authorization") ?? "";
-  const token = header.startsWith("Bearer ") ? header.slice(7) : undefined;
-  const userId = decodeSession(token);
-  if (!userId) return null;
-  return (await db.query.users.findFirst({ where: eq(users.id, userId) })) ?? null;
+  return header.startsWith("Bearer ") ? header.slice(7) : undefined;
+}
+
+export async function apiUser(req: Request): Promise<User | null> {
+  return userFromSessionToken(bearer(req));
 }
 
 /** Wraps a handler that needs a signed-in user. */

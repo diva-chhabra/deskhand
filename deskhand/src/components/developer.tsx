@@ -37,7 +37,7 @@ export function Rating({ avg, count }: { avg: number | null; count: number }) {
   );
 }
 
-/** One developer as shown when choosing who to hire. `children` holds the hire button. */
+/** One professional as shown when choosing who to hire. `children` holds the hire button. */
 export function DeveloperChoice(props: {
   dev: DevCard;
   costCents: number;
@@ -56,7 +56,7 @@ export function DeveloperChoice(props: {
         <Avatar name={dev.name} />
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <Link href={`/developers/${dev.id}`} className="font-semibold hover:underline">{dev.name}</Link>
+            <Link href={`/pros/${dev.id}`} className="font-semibold hover:underline">{dev.name}</Link>
             <span className="font-display text-lg font-semibold">{formatUSDShort(dev.hourlyRateCents)}/h</span>
           </div>
           <div className="text-sm text-muted">{dev.headline}{dev.yearsExperience ? ` · ${dev.yearsExperience} yrs` : ""}</div>
@@ -81,7 +81,7 @@ export function DeveloperChoice(props: {
           {withinBudget === false && <span className="ml-2 rounded bg-orange-50 px-1.5 py-0.5 text-xs font-semibold text-orange-800">Over budget</span>}
         </div>
         <div className="flex gap-2">
-          <Link href={`/developers/${dev.id}`} className="btn-outline">Profile</Link>
+          <Link href={`/pros/${dev.id}`} className="btn-outline">Profile</Link>
           {children}
         </div>
       </div>

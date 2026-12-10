@@ -30,8 +30,8 @@ export function TaskActions(props: { taskId: string; status: string; isClient: b
   } else if (isDeveloper && (status === "CLAIMED" || status === "CHANGES_REQUESTED")) {
     controls = (
       <>
-        <label htmlFor="prUrl" className="label">Pull request link</label>
-        <input id="prUrl" name="prUrl" className="input mb-3" placeholder="https://github.com/org/repo/pull/123" required />
+        <label htmlFor="prUrl" className="label">Link to the finished work</label>
+        <input id="prUrl" name="prUrl" className="input mb-3" placeholder="e.g. a shared Google Drive file, or a GitHub pull request" required />
         <ActionButton type="submit" label={status === "CHANGES_REQUESTED" ? "Submit revision" : "Submit for review"} className="btn-primary" />
       </>
     );
@@ -50,7 +50,7 @@ export function TaskActions(props: { taskId: string; status: string; isClient: b
   } else if (isClient && (status === "OPEN" || status === "OFFERED")) {
     controls = (
       <div className="space-y-2">
-        {status === "OFFERED" && <p className="text-sm text-muted">Waiting for the developer to accept. You'll be refunded if they decline.</p>}
+        {status === "OFFERED" && <p className="text-sm text-muted">Waiting for the professional to accept. You'll be refunded if they decline.</p>}
         <ActionButton type="cancel" label={status === "OFFERED" ? "Cancel and refund" : "Cancel task"} className="btn-outline" />
       </div>
     );
@@ -65,7 +65,7 @@ export function TaskActions(props: { taskId: string; status: string; isClient: b
   );
 }
 
-/** "Hire" button on a developer card. */
+/** "Hire" button on a professional's card. */
 export function HireButton({ taskId, developerId, name, primary }: { taskId: string; developerId: string; name: string; primary?: boolean }) {
   const [state, action, pending] = useActionState(taskAction.bind(null, taskId), undefined);
   return (

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyAction,
   computeFees,
-  isValidPrUrl,
+  isValidDeliveryUrl,
   rankDevelopers,
   shouldAutoApprove,
   type Actor,
@@ -14,7 +14,7 @@ import {
 const client: Actor = { id: "c1", role: "CLIENT" };
 const devActor: Actor = { id: "d1", role: "DEVELOPER" };
 const otherDev: Actor = { id: "d2", role: "DEVELOPER" };
-const maya: Candidate = { id: "d1", role: "DEVELOPER", stacks: ["Next.js", "Stripe"], hourlyRateCents: 9000, available: true };
+const maya: Candidate = { id: "d1", role: "DEVELOPER", stacks: ["Next.js", "Stripe"], hourlyRateCents: 9000, available: true, approved: true };
 
 const base = (over: Partial<TaskSnapshot> = {}): TaskSnapshot => ({
   status: "OPEN",
@@ -40,6 +40,7 @@ describe("hiring", () => {
     expect(applyAction(base(), { type: "hire", developer: { ...maya, stacks: ["Rails"] } }, client).ok).toBe(false);
     expect(applyAction(base(), { type: "hire", developer: { ...maya, available: false } }, client).ok).toBe(false);
     expect(applyAction(base(), { type: "hire", developer: { ...maya, hourlyRateCents: 0 } }, client).ok).toBe(false);
+    expect(applyAction(base(), { type: "hire", developer: { ...maya, approved: false } }, client).ok).toBe(false);
   });
   it("only the client can hire, and only once", () => {
     expect(applyAction(base(), { type: "hire", developer: maya }, devActor).ok).toBe(false);
@@ -67,9 +68,11 @@ describe("accepting and declining", () => {
 describe("submitting and reviewing", () => {
   const claimed = base({ status: "CLAIMED", developerId: "d1" });
 
-  it("only accepts real pull request links", () => {
-    expect(applyAction(claimed, { type: "submit", prUrl: "https://example.com" }, devActor).ok).toBe(false);
+  it("accepts any secure link to the finished work", () => {
+    expect(applyAction(claimed, { type: "submit", prUrl: "not a link" }, devActor).ok).toBe(false);
+    expect(applyAction(claimed, { type: "submit", prUrl: "http://insecure.example.com/file" }, devActor).ok).toBe(false);
     expect(applyAction(claimed, { type: "submit", prUrl: PR }, devActor).ok).toBe(true);
+    expect(applyAction(claimed, { type: "submit", prUrl: "https://drive.google.com/file/d/abc123/view" }, devActor).ok).toBe(true);
   });
 
   const submitted = base({ status: "SUBMITTED", developerId: "d1", submittedAt: new Date() });
@@ -103,7 +106,7 @@ describe("cancelling", () => {
 
 describe("recommendations", () => {
   const dev = (over: Partial<DeveloperStats>): DeveloperStats => ({
-    id: "x", name: "X", role: "DEVELOPER", stacks: ["Next.js", "Stripe"], hourlyRateCents: 8000, available: true,
+    id: "x", name: "X", role: "DEVELOPER", stacks: ["Next.js", "Stripe"], hourlyRateCents: 8000, available: true, approved: true,
     avgRating: 4.8, reviewCount: 10, completedCount: 10, ...over,
   });
   const task = { stacks: ["Next.js", "Stripe"], estimatedHours: 3, budgetCents: null, clientId: "c1" };
@@ -115,10 +118,10 @@ describe("recommendations", () => {
       dev({ id: "new", avgRating: null, reviewCount: 0, completedCount: 0 }),
     ]);
     expect(r.map((x) => x.developer.id)).toEqual(["full", "new", "partial"]);
-    expect(r[0].reasons[0]).toContain("Covers all 2 of your stacks");
+    expect(r[0].reasons[0]).toContain("Has all 2 skills you need");
   });
-  it("leaves out unavailable, rate-less and non-matching developers, and the client", () => {
-    const r = rankDevelopers(task, [dev({ id: "a", available: false }), dev({ id: "b", hourlyRateCents: 0 }), dev({ id: "c", stacks: ["Rails"] }), dev({ id: "c1" })]);
+  it("leaves out unapproved, unavailable, rate-less and non-matching developers, and the client", () => {
+    const r = rankDevelopers(task, [dev({ id: "a", available: false }), dev({ id: "b", hourlyRateCents: 0 }), dev({ id: "c", stacks: ["Rails"] }), dev({ id: "c1" }), dev({ id: "p", approved: false })]);
     expect(r).toEqual([]);
   });
   it("one 5-star review doesn't beat a long strong record", () => {
@@ -145,8 +148,18 @@ describe("auto-approve and fees", () => {
     const f = computeFees(30000);
     expect([f.clientTotalCents, f.developerPayoutCents, f.platformRevenueCents]).toEqual([33000, 27000, 6000]);
   });
-  it("validates PR links from the main hosts", () => {
-    expect(isValidPrUrl("https://gitlab.com/acme/shop/-/merge_requests/4")).toBe(true);
-    expect(isValidPrUrl("https://github.com/acme/shop/issues/4")).toBe(false);
+  it("validates delivery links", () => {
+    expect(isValidDeliveryUrl("https://gitlab.com/acme/shop/-/merge_requests/4")).toBe(true);
+    expect(isValidDeliveryUrl("https://www.dropbox.com/s/xyz/report.pdf")).toBe(true);
+    expect(isValidDeliveryUrl("javascript:alert(1)")).toBe(false);
+    expect(isValidDeliveryUrl("https://user:pass@example.com")).toBe(false);
+  });
+});
+
+import { knownSkills } from "../src/lib/catalog";
+
+describe("skills list", () => {
+  it("drops retired skills instead of blocking a profile save", () => {
+    expect(knownSkills(["Node", "Some Retired Skill", "Xero", "Node"])).toEqual(["Node", "Xero"]);
   });
 });

@@ -20,8 +20,54 @@ export const users = sqliteTable("users", {
   hourlyRateCents: integer("hourly_rate_cents").notNull().default(0), // developers only
   yearsExperience: integer("years_experience").notNull().default(0),
   available: integer("available", { mode: "boolean" }).notNull().default(true),
+  // Real accounts
+  passwordHash: text("password_hash"), // null for Google-only accounts
+  googleId: text("google_id"),
+  emailVerifiedAt: ts("email_verified_at"),
+  // Developers stay hidden from clients until an admin approves them.
+  devStatus: text("dev_status", { enum: ["PENDING", "APPROVED", "REJECTED"] }).notNull().default("PENDING"),
+  deletedAt: ts("deleted_at"),
   createdAt: createdAt(),
-});
+}, (t) => [uniqueIndex("users_google_id_uq").on(t.googleId)]);
+
+/** Login sessions. Only a hash of the token is stored, so a database leak can't be used to log in. */
+export const sessions = sqliteTable(
+  "sessions",
+  {
+    id: id(),
+    userId: text("user_id").notNull().references(() => users.id),
+    tokenHash: text("token_hash").notNull().unique(),
+    expiresAt: ts("expires_at").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("sessions_user_idx").on(t.userId)],
+);
+
+/** One-time links for email verification and password reset. */
+export const authTokens = sqliteTable(
+  "auth_tokens",
+  {
+    id: id(),
+    userId: text("user_id").notNull().references(() => users.id),
+    kind: text("kind", { enum: ["VERIFY_EMAIL", "RESET_PASSWORD"] }).notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    expiresAt: ts("expires_at").notNull(),
+    usedAt: ts("used_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("auth_tokens_user_idx").on(t.userId)],
+);
+
+/** Failed logins, for slowing down password guessing. */
+export const loginFailures = sqliteTable(
+  "login_failures",
+  {
+    id: id(),
+    key: text("key").notNull(), // normalised email
+    createdAt: createdAt(),
+  },
+  (t) => [index("login_failures_key_idx").on(t.key, t.createdAt)],
+);
 
 export const tasks = sqliteTable(
   "tasks",

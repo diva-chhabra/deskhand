@@ -4,7 +4,7 @@
   "private": true,
   "description": "TaskRabbit for code: post small fixed-price dev tasks, vetted developers deliver them as pull requests.",
   "scripts": {
-    "setup": "tsx --env-file=.env scripts/migrate.mts && tsx --env-file=.env scripts/seed.mts",
+    "setup": "tsx --env-file=.env scripts/migrate.mts",
     "dev": "next dev --turbopack",
     "build": "next build",
     "start": "next start",
@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file=.env scripts/migrate.mts",
-    "db:seed": "tsx --env-file=.env scripts/seed.mts"
+    "db:demo": "tsx --env-file=.env scripts/seed.mts"
   },
   "dependencies": {
     "@libsql/client": "^0.15.15",

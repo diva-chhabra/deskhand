@@ -30,18 +30,40 @@ export function StackTags({ stacks }: { stacks: string[] }) {
   );
 }
 
-/** Checkbox chips; submits each checked value as `stacks`. */
-export function StackPicker({ options, selected = [] }: { options: readonly string[]; selected?: string[] }) {
+/** Checkbox chips; submits each checked value as `name` (default "stacks", i.e. skills). */
+export function StackPicker({ options, selected = [], name = "stacks" }: { options: readonly string[]; selected?: string[]; name?: string }) {
   return (
     <div className="flex flex-wrap gap-2">
       {options.map((s) => (
         <label key={s} className="cursor-pointer">
-          <input type="checkbox" name="stacks" value={s} defaultChecked={selected.includes(s)} className="peer sr-only" />
+          <input type="checkbox" name={name} value={s} defaultChecked={selected.includes(s)} className="peer sr-only" />
           <span className="inline-flex h-9 items-center rounded-full border border-[#dcdcd6] bg-white px-3.5 text-sm font-medium peer-checked:border-ink peer-checked:bg-ink peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-accent">
             {s}
           </span>
         </label>
       ))}
+    </div>
+  );
+}
+
+/** All skills, grouped by category, each group folding open. Submits checked values as `stacks`. */
+export function SkillPicker({ fields, selected = [] }: { fields: { key: string; name: string; skills: string[] }[]; selected?: string[] }) {
+  const chosen = new Set(selected);
+  return (
+    <div className="space-y-2">
+      {fields.map((f) => {
+        const count = f.skills.filter((s) => chosen.has(s)).length;
+        return (
+          <details key={f.key} open={count > 0} className="rounded-xl border border-line bg-white px-4 py-2">
+            <summary className="cursor-pointer py-1 text-sm font-semibold">
+              {f.name} {count > 0 && <span className="ml-1 rounded-full bg-accent-soft px-2 text-xs text-accent-dark">{count}</span>}
+            </summary>
+            <div className="pt-2 pb-1">
+              <StackPicker options={f.skills} selected={selected} name="stacks" />
+            </div>
+          </details>
+        );
+      })}
     </div>
   );
 }

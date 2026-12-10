@@ -1,32 +1,84 @@
 "use server";
 
-// Website form handlers. The rules live in src/lib/service.ts, shared with the mobile API.
+// Website form handlers. The rules live in src/lib/service.ts and src/lib/auth.ts,
+// shared with the mobile API.
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import * as auth from "@/lib/auth";
 import * as service from "@/lib/service";
 import { clearSession, requireUser, setSession } from "@/lib/session";
 
-export type FormState = { error?: string } | undefined;
+export type FormState = { error?: string; ok?: boolean; devLink?: string } | undefined;
 
-export async function login(_: FormState, form: FormData): Promise<FormState> {
-  const r = await service.loginOrSignup({
+// ---------- Accounts ----------
+
+export async function signUpAction(_: FormState, form: FormData): Promise<FormState> {
+  const r = await auth.signUp({
     email: form.get("email"),
+    password: form.get("password"),
     name: form.get("name"),
     role: form.get("role"),
-    stacks: form.getAll("stacks"),
+    acceptTerms: form.get("acceptTerms") === "on",
     hourlyRate: form.get("hourlyRate") || undefined,
     headline: form.get("headline") || undefined,
+    stacks: form.getAll("stacks"),
   });
   if (!r.ok) return { error: r.error };
-  await setSession(r.user.id);
-  redirect("/tasks");
+  await setSession(r.token);
+  if (r.user.emailVerifiedAt) redirect(r.user.role === "DEVELOPER" ? "/profile?welcome=1" : "/tasks");
+  redirect(r.devLink ? `/check-email?dev=${encodeURIComponent(r.devLink)}` : "/check-email");
+}
+
+export async function logInAction(_: FormState, form: FormData): Promise<FormState> {
+  const r = await auth.logIn({ email: form.get("email"), password: form.get("password") });
+  if (!r.ok) return { error: r.error };
+  await setSession(r.token);
+  const next = String(form.get("next") ?? "");
+  redirect(next.startsWith("/") && !next.startsWith("//") ? next : "/tasks");
 }
 
 export async function logout() {
   await clearSession();
   redirect("/");
 }
+
+export async function forgotAction(_: FormState, form: FormData): Promise<FormState> {
+  const r = await auth.requestPasswordReset(form.get("email"));
+  return { ok: true, devLink: r.devLink };
+}
+
+export async function resetAction(_: FormState, form: FormData): Promise<FormState> {
+  const r = await auth.resetPassword(String(form.get("token") ?? ""), String(form.get("password") ?? ""));
+  if (!r.ok) return { error: r.error };
+  await setSession(r.token);
+  redirect("/tasks?reset=1");
+}
+
+export async function resendVerificationAction(_: FormState): Promise<FormState> {
+  const user = await requireUser();
+  const r = await auth.resendVerification(user);
+  return r.ok ? { ok: true, devLink: r.devLink } : { error: r.error };
+}
+
+export async function deleteAccountAction(_: FormState, form: FormData): Promise<FormState> {
+  const user = await requireUser();
+  if (form.get("confirm") !== "DELETE") return { error: 'Type DELETE in capitals to confirm.' };
+  const r = await auth.deleteAccount(user, form.get("password"));
+  if (!r.ok) return { error: r.error };
+  await clearSession();
+  redirect("/?deleted=1");
+}
+
+export async function saveName(_: FormState, form: FormData): Promise<FormState> {
+  const user = await requireUser();
+  const r = await service.updateProfile(user, { name: form.get("name") });
+  if (!r.ok) return { error: r.error };
+  revalidatePath("/account");
+  return { ok: true };
+}
+
+// ---------- Tasks ----------
 
 export async function postTask(_: FormState, form: FormData): Promise<FormState> {
   const user = await requireUser();
@@ -83,6 +135,20 @@ export async function saveProfile(_: FormState, form: FormData): Promise<FormSta
     available: form.get("available") === "on",
   });
   if (!r.ok) return { error: r.error };
-  revalidatePath(`/developers/${user.id}`);
+  revalidatePath(`/pros/${user.id}`);
   return { saved: true };
+}
+
+// ---------- Admin ----------
+
+export async function adminSetDeveloper(form: FormData) {
+  const user = await requireUser();
+  await service.setDeveloperStatus(user, String(form.get("id")), form.get("status"));
+  revalidatePath("/admin");
+}
+
+export async function adminResolveDispute(form: FormData) {
+  const user = await requireUser();
+  await service.resolveDispute(user, String(form.get("id")), form.get("outcome"));
+  revalidatePath("/admin");
 }

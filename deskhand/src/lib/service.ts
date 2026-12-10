@@ -1,11 +1,14 @@
 // Business operations shared by the website (server actions) and the mobile API.
 // Every write function takes the signed-in user and returns { ok, ... } or { ok: false, error }.
 
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { messages, reviews, tasks, users, type User } from "@/db/schema";
-import { catalogItem, parseStacks } from "./catalog";
+import { isAdmin } from "./auth";
+import { catalogItem, fieldOfTask, fieldsForSkills, knownSkills, parseStacks } from "./catalog";
+import { config } from "./config";
 import { db } from "./db";
+import { emails, sendEmail } from "./email";
 import { holdFunds, refundFunds, releaseFunds } from "./payments";
 import {
   applyAction,
@@ -23,57 +26,30 @@ const fail = (error: string): Fail => ({ ok: false, error });
 
 // ---------- Accounts and profiles ----------
 
-export const LoginSchema = z.object({
-  email: z.string().trim().toLowerCase().email("Enter a valid email."),
-  name: z.string().trim().min(2, "Enter your name."),
-  role: z.enum(["CLIENT", "DEVELOPER"]),
-  stacks: z.array(z.string()).default([]),
-  hourlyRate: z.coerce.number().optional(), // USD, developers only
-  headline: z.string().trim().max(80).optional(),
-});
-
-/** Demo sign-in: finds the account by email or creates it. Replace with Auth.js before launch. */
-export async function loginOrSignup(input: unknown): Promise<{ ok: true; user: User } | Fail> {
-  const parsed = LoginSchema.safeParse(input);
-  if (!parsed.success) return fail(parsed.error.issues[0].message);
-  const { email, name, role, stacks, hourlyRate, headline } = parsed.data;
-
-  const existing = await db.query.users.findFirst({ where: eq(users.email, email) });
-  if (existing) return { ok: true, user: existing };
-  if (role === "DEVELOPER") {
-    if (stacks.length === 0) return fail("Pick at least one stack you're vetted in.");
-    if (!hourlyRate || hourlyRate < 20 || hourlyRate > 500) return fail("Set an hourly rate between $20 and $500.");
-  }
-  const [user] = await db
-    .insert(users)
-    .values({
-      email,
-      name,
-      role,
-      stacks: stacks.join(","),
-      headline: headline ?? "",
-      hourlyRateCents: role === "DEVELOPER" ? Math.round(hourlyRate! * 100) : 0,
-    })
-    .returning();
-  return { ok: true, user };
-}
-
 const ProfileSchema = z.object({
+  name: z.string().trim().min(2, "Enter your name.").max(80).optional(),
   headline: z.string().trim().max(80).optional(),
   bio: z.string().trim().max(1500).optional(),
   hourlyRate: z.coerce.number().min(20, "Minimum rate is $20/hour.").max(500, "Maximum rate is $500/hour.").optional(),
-  stacks: z.array(z.string()).min(1, "Keep at least one stack.").optional(),
+  // Unknown (renamed or retired) skills are dropped rather than blocking the save.
+  stacks: z.array(z.string()).transform(knownSkills).refine((a) => a.length > 0, "Keep at least one skill.").optional(),
   available: z.boolean().optional(),
 });
 
+/** Everyone can change their name; developers also edit their public profile. */
 export async function updateProfile(user: User, input: unknown): Promise<{ ok: true; user: User } | Fail> {
-  if (user.role !== "DEVELOPER") return fail("Only developers have a public profile.");
   const parsed = ProfileSchema.safeParse(input);
   if (!parsed.success) return fail(parsed.error.issues[0].message);
   const p = parsed.data;
+  if (user.role !== "DEVELOPER") {
+    if (!p.name) return fail("Nothing to update.");
+    const [u] = await db.update(users).set({ name: p.name }).where(eq(users.id, user.id)).returning();
+    return { ok: true, user: u };
+  }
   const [updated] = await db
     .update(users)
     .set({
+      ...(p.name !== undefined && { name: p.name }),
       ...(p.headline !== undefined && { headline: p.headline }),
       ...(p.bio !== undefined && { bio: p.bio }),
       ...(p.hourlyRate !== undefined && { hourlyRateCents: Math.round(p.hourlyRate * 100) }),
@@ -97,13 +73,22 @@ export function publicUser(u: User) {
     hourlyRateCents: u.hourlyRateCents,
     yearsExperience: u.yearsExperience,
     available: u.available,
+    emailVerified: u.emailVerifiedAt != null,
+    devStatus: u.devStatus,
+    isAdmin: isAdmin(u),
+    hasPassword: u.passwordHash != null,
+    hasGoogle: u.googleId != null,
+    profileComplete: u.role !== "DEVELOPER" || (u.hourlyRateCents > 0 && parseStacks(u.stacks).length > 0),
+    fields: fieldsForSkills(parseStacks(u.stacks)).map((f) => ({ key: f.key, name: f.name, pro: f.pro })),
   };
 }
 
 /** Every developer with their rating and delivery record. Fine at launch scale; cache or denormalise later. */
 export async function developerStats(ids?: string[]): Promise<(DeveloperStats & { user: User })[]> {
   const devs = await db.query.users.findMany({
-    where: ids ? and(eq(users.role, "DEVELOPER"), inArray(users.id, ids)) : eq(users.role, "DEVELOPER"),
+    where: ids
+      ? and(eq(users.role, "DEVELOPER"), isNull(users.deletedAt), inArray(users.id, ids))
+      : and(eq(users.role, "DEVELOPER"), isNull(users.deletedAt)),
   });
   if (devs.length === 0) return [];
   const devIds = devs.map((d) => d.id);
@@ -121,6 +106,7 @@ export async function developerStats(ids?: string[]): Promise<(DeveloperStats & 
       stacks: parseStacks(u.stacks),
       hourlyRateCents: u.hourlyRateCents,
       available: u.available,
+      approved: u.devStatus === "APPROVED",
       reviewCount: mine.length,
       avgRating: mine.length ? Math.round((mine.reduce((s, r) => s + r.rating, 0) / mine.length) * 10) / 10 : null,
       completedCount: done.filter((t) => t.developerId === u.id).length,
@@ -137,6 +123,8 @@ function developerCard(d: DeveloperStats & { user: User }) {
     hourlyRateCents: d.hourlyRateCents,
     yearsExperience: d.user.yearsExperience,
     available: d.available,
+    devStatus: d.user.devStatus,
+    fields: fieldsForSkills(d.stacks).map((f) => ({ key: f.key, name: f.name, pro: f.pro })),
     avgRating: d.avgRating,
     reviewCount: d.reviewCount,
     completedCount: d.completedCount,
@@ -174,7 +162,7 @@ export const TaskSchema = z.object({
   category: z.string().refine((k) => !!catalogItem(k), "Pick a task type."),
   description: z.string().trim().min(20, "Describe the problem in a bit more detail."),
   acceptance: z.string().trim().min(10, "Say what done looks like, e.g. tests pass and the bug can't be reproduced."),
-  stacks: z.array(z.string()).min(1, "Pick at least one stack."),
+  stacks: z.array(z.string()).min(1, "Pick at least one skill this task needs."),
   estimatedHours: z.coerce.number().int("Use whole hours.").min(1, "At least 1 hour.").max(40, "For more than 40 hours, split the task up."),
   budget: z.preprocess((v) => (v === "" || v == null ? undefined : v), z.coerce.number().min(20).max(20000).optional()), // USD, optional
   dueDays: z.coerce.number().int().min(1).max(30),
@@ -182,10 +170,14 @@ export const TaskSchema = z.object({
 
 /** Posts the brief. No money moves until the client hires someone. */
 export async function createTask(user: User, input: unknown): Promise<{ ok: true; id: string } | Fail> {
-  if (user.role !== "CLIENT") return fail("Switch to a client account to post tasks.");
+  if (user.role !== "CLIENT") return fail("Only client accounts can post tasks.");
+  if (!user.emailVerifiedAt) return fail("Confirm your email first. We sent you a link when you signed up.");
   const parsed = TaskSchema.safeParse(input);
   if (!parsed.success) return fail(parsed.error.issues[0].message);
   const d = parsed.data;
+  const cat = fieldOfTask(d.category)!;
+  const stray = d.stacks.filter((s) => !cat.skills.includes(s));
+  if (stray.length) return fail(`${stray.join(", ")} ${stray.length === 1 ? "isn't a skill" : "aren't skills"} in ${cat.name}.`);
 
   const id = await db.transaction(async (tx) => {
     const [t] = await tx
@@ -238,12 +230,14 @@ export async function performTaskAction(user: User, taskId: string, input: Actio
   let hiredName = "";
   if (input.type === "submit") action = { type: "submit", prUrl: String(input.prUrl ?? "") };
   else if (input.type === "hire") {
+    if (!user.emailVerifiedAt) return fail("Confirm your email before hiring.");
     const [dev] = await developerStats([String(input.developerId ?? "")]);
     if (!dev) return fail("Pick a developer to hire.");
     hiredName = dev.name;
     action = { type: "hire", developer: dev };
   } else if (SIMPLE_ACTIONS.includes(input.type)) action = { type: input.type } as TaskAction;
   else return fail("Unknown action.");
+  if (action.type === "accept" && !user.emailVerifiedAt) return fail("Confirm your email before accepting work.");
 
   try {
     await db.transaction(async (tx) => {
@@ -281,10 +275,30 @@ export async function performTaskAction(user: User, taskId: string, input: Actio
       const extra = action.type === "requestChanges" ? ` (revision ${result.patch.revisionsUsed} of 2)` : "";
       await tx.insert(messages).values({ taskId, system: true, body: `${user.name} ${result.note}${who}${extra}.` });
     });
+    await notify(taskId, action.type, user);
     return { ok: true };
   } catch (e) {
     return fail(e instanceof Error ? e.message : "Something went wrong.");
   }
+}
+
+const NOTIFY: Partial<Record<TaskAction["type"], { to: "client" | "developer"; line: (actor: string) => string }>> = {
+  hire: { to: "developer", line: (a) => `${a} wants to hire you` },
+  accept: { to: "client", line: (a) => `${a} accepted your task` },
+  decline: { to: "client", line: (a) => `${a} declined your task, so you can choose someone else` },
+  submit: { to: "client", line: (a) => `${a} submitted the finished work for your review` },
+  requestChanges: { to: "developer", line: (a) => `${a} asked for changes` },
+  approve: { to: "developer", line: (a) => `${a} approved your work and payment was released` },
+};
+
+/** Emails the other person about what just happened. Never blocks the action. */
+async function notify(taskId: string, type: TaskAction["type"], actor: User) {
+  const rule = NOTIFY[type];
+  if (!rule) return;
+  const task = await db.query.tasks.findFirst({ where: eq(tasks.id, taskId), with: { client: true, developer: true } });
+  const to = rule.to === "client" ? task?.client : task?.developer;
+  if (!task || !to || to.deletedAt) return;
+  await sendEmail({ to: to.email, ...emails.taskUpdate(to.name.split(" ")[0], rule.line(actor.name), task.title, `${config.siteUrl}/tasks/${task.id}`) });
 }
 
 /** Approves tasks whose PR has waited 72h. In production, run this from a cron job. */
@@ -352,6 +366,8 @@ export function taskSummary(t: TaskRow) {
     title: t.title,
     category: t.category,
     categoryName: catalogItem(t.category)?.name ?? t.category,
+    field: fieldOfTask(t.category)?.key ?? "dev",
+    fieldName: fieldOfTask(t.category)?.name ?? "Software & IT",
     stacks: parseStacks(t.stacks),
     status: t.status as TaskStatus,
     estimatedHours: t.estimatedHours,
@@ -419,4 +435,56 @@ export function taskDetailJson(user: User, d: TaskDetail) {
     myRating: myReview?.rating ?? null,
     messages: task.messages.map((m) => ({ id: m.id, body: m.body, system: m.system, authorId: m.authorId, authorName: m.author?.name ?? null, createdAt: m.createdAt.toISOString() })),
   };
+}
+
+// ---------- Admin: approve developers, settle disputes ----------
+
+export async function adminOverview(admin: User) {
+  if (!isAdmin(admin)) return null;
+  const [devs, disputes] = await Promise.all([
+    developerStats(),
+    db.query.tasks.findMany({ where: eq(tasks.status, "DISPUTED"), with: { client: true, developer: true }, orderBy: desc(tasks.updatedAt) }),
+  ]);
+  const card = (d: (typeof devs)[number]) => ({ ...developerCard(d), email: d.user.email, bio: d.user.bio, createdAt: d.user.createdAt.toISOString(), emailVerified: d.user.emailVerifiedAt != null });
+  return {
+    pending: devs.filter((d) => d.user.devStatus === "PENDING").map(card),
+    approved: devs.filter((d) => d.user.devStatus === "APPROVED").map(card),
+    rejected: devs.filter((d) => d.user.devStatus === "REJECTED").map(card),
+    disputes: disputes.map((t) => ({ ...taskSummary(t), prUrl: t.prUrl, clientName: t.client.name, developerName: t.developer?.name ?? "" })),
+  };
+}
+
+export async function setDeveloperStatus(admin: User, developerId: string, status: unknown): Promise<{ ok: true } | Fail> {
+  if (!isAdmin(admin)) return fail("Admins only.");
+  if (status !== "APPROVED" && status !== "REJECTED" && status !== "PENDING") return fail("Unknown status.");
+  const dev = await db.query.users.findFirst({ where: and(eq(users.id, developerId), eq(users.role, "DEVELOPER")) });
+  if (!dev) return fail("Developer not found.");
+  await db.update(users).set({ devStatus: status }).where(eq(users.id, developerId));
+  if (status === "APPROVED" && dev.devStatus !== "APPROVED") {
+    await sendEmail({ to: dev.email, ...emails.devApproved(dev.name.split(" ")[0], `${config.siteUrl}/pros/${dev.id}`) });
+  }
+  return { ok: true };
+}
+
+/** Settles a dispute: "release" pays the developer, "refund" returns the money to the client. */
+export async function resolveDispute(admin: User, taskId: string, outcome: unknown): Promise<{ ok: true } | Fail> {
+  if (!isAdmin(admin)) return fail("Admins only.");
+  if (outcome !== "release" && outcome !== "refund") return fail("Choose release or refund.");
+  const done = await db.transaction(async (tx) => {
+    const updated = await tx
+      .update(tasks)
+      .set({ status: outcome === "release" ? "APPROVED" : "CANCELLED", closedAt: new Date() })
+      .where(and(eq(tasks.id, taskId), eq(tasks.status, "DISPUTED")))
+      .returning({ id: tasks.id });
+    if (updated.length !== 1) return false;
+    if (outcome === "release") await releaseFunds(tx, taskId);
+    else await refundFunds(tx, taskId);
+    await tx.insert(messages).values({
+      taskId,
+      system: true,
+      body: outcome === "release" ? "Deskhand reviewed the dispute and released payment to the developer." : "Deskhand reviewed the dispute and refunded the client.",
+    });
+    return true;
+  });
+  return done ? { ok: true } : fail("That task isn't in dispute.");
 }
