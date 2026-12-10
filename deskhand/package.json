@@ -16,8 +16,10 @@
   },
   "dependencies": {
     "@libsql/client": "^0.15.15",
+    "@types/qrcode": "^1.5.6",
     "drizzle-orm": "^0.44.7",
     "next": "15.5.29",
+    "qrcode": "^1.5.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "zod": "^3.25.0"

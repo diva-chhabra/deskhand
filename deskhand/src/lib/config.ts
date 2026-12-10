@@ -18,6 +18,10 @@ export const config = {
   },
   /** Where the app may ask to be sent back after Google sign-in. */
   appReturnPrefixes: ["deskhand://", "exp://", ...(process.env.APP_URLS ?? "http://localhost:8081").split(",").map((s) => s.trim()).filter(Boolean)],
+  /** Set REQUIRE_2FA=true to make everyone turn on two-factor authentication before posting, hiring or accepting work. */
+  get requireTwoFactor() {
+    return process.env.REQUIRE_2FA === "true";
+  },
   sessionDays: 30,
   /** Set REQUIRE_EMAIL_VERIFICATION=false for an early beta before you have an email domain. */
   requireEmailVerification: process.env.REQUIRE_EMAIL_VERIFICATION !== "false",

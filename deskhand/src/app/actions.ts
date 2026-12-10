@@ -7,9 +7,9 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import * as auth from "@/lib/auth";
 import * as service from "@/lib/service";
-import { clearSession, requireUser, setSession } from "@/lib/session";
+import { clearMfaToken, clearReauthToken, clearSession, getMfaToken, getReauthToken, requireUser, setMfaToken, setSession } from "@/lib/session";
 
-export type FormState = { error?: string; ok?: boolean; devLink?: string } | undefined;
+export type FormState = { error?: string; ok?: boolean; devLink?: string; recoveryCodes?: string[] } | undefined;
 
 // ---------- Accounts ----------
 
@@ -33,9 +33,32 @@ export async function signUpAction(_: FormState, form: FormData): Promise<FormSt
 export async function logInAction(_: FormState, form: FormData): Promise<FormState> {
   const r = await auth.logIn({ email: form.get("email"), password: form.get("password") });
   if (!r.ok) return { error: r.error };
+  const next = safeNext(form.get("next"));
+  if ("mfaRequired" in r) {
+    await setMfaToken(r.mfaToken);
+    redirect(`/login/2fa?next=${encodeURIComponent(next)}`);
+  }
   await setSession(r.token);
-  const next = String(form.get("next") ?? "");
-  redirect(next.startsWith("/") && !next.startsWith("//") ? next : "/tasks");
+  redirect(next);
+}
+
+const safeNext = (raw: FormDataEntryValue | null) => {
+  const next = String(raw ?? "");
+  return next.startsWith("/") && !next.startsWith("//") ? next : "/tasks";
+};
+
+/** The second step of logging in: the 6-digit code from the authenticator app, or a backup code. */
+export async function verifyMfaAction(_: FormState, form: FormData): Promise<FormState> {
+  const token = await getMfaToken();
+  if (!token) return { error: "That sign-in took too long. Log in again." };
+  const r = await auth.completeMfa(token, form.get("code"));
+  if (!r.ok) {
+    if ("expired" in r && r.expired) await clearMfaToken(); // expired or already used: drop the cookie
+    return { error: r.error };
+  }
+  await clearMfaToken();
+  await setSession(r.token);
+  redirect(safeNext(form.get("next")));
 }
 
 export async function logout() {
@@ -51,6 +74,10 @@ export async function forgotAction(_: FormState, form: FormData): Promise<FormSt
 export async function resetAction(_: FormState, form: FormData): Promise<FormState> {
   const r = await auth.resetPassword(String(form.get("token") ?? ""), String(form.get("password") ?? ""));
   if (!r.ok) return { error: r.error };
+  if ("mfaRequired" in r) {
+    await setMfaToken(r.mfaToken);
+    redirect("/login/2fa?next=%2Ftasks%3Freset%3D1");
+  }
   await setSession(r.token);
   redirect("/tasks?reset=1");
 }
@@ -68,6 +95,43 @@ export async function deleteAccountAction(_: FormState, form: FormData): Promise
   if (!r.ok) return { error: r.error };
   await clearSession();
   redirect("/?deleted=1");
+}
+
+// ---------- Two-factor authentication ----------
+
+/** Asks for the password again (or uses the fresh Google sign-in) before any authenticator secret is made. */
+export async function startTwoFactorAction(_: FormState, form: FormData): Promise<FormState> {
+  const user = await requireUser();
+  const reauthToken = await getReauthToken();
+  const r = await auth.startTwoFactorSetup(user, { password: form.get("password"), reauthToken });
+  if (reauthToken) await clearReauthToken(); // one-time: used up whether or not it worked
+  if (!r.ok) return { error: r.error };
+  revalidatePath("/account/2fa");
+  return { ok: true };
+}
+
+export async function confirmTwoFactorAction(_: FormState, form: FormData): Promise<FormState> {
+  const user = await requireUser();
+  const r = await auth.confirmTwoFactor(user, form.get("code"));
+  if (!r.ok) return { error: r.error };
+  // No revalidatePath here: the page would swap to its "on" view and the backup codes, shown once, would vanish.
+  return { ok: true, recoveryCodes: r.recoveryCodes };
+}
+
+export async function disableTwoFactorAction(_: FormState, form: FormData): Promise<FormState> {
+  const user = await requireUser();
+  const r = await auth.disableTwoFactor(user, form.get("password"), form.get("code"));
+  if (!r.ok) return { error: r.error };
+  revalidatePath("/account/2fa");
+  return { ok: true };
+}
+
+export async function regenerateCodesAction(_: FormState, form: FormData): Promise<FormState> {
+  const user = await requireUser();
+  const r = await auth.regenerateRecoveryCodes(user, form.get("code"));
+  if (!r.ok) return { error: r.error };
+  revalidatePath("/account/2fa");
+  return { ok: true, recoveryCodes: r.recoveryCodes };
 }
 
 export async function saveName(_: FormState, form: FormData): Promise<FormState> {

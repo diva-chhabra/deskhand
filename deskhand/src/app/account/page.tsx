@@ -17,6 +17,7 @@ export default async function AccountPage() {
         <div className="text-sm">
           <div><span className="text-muted">Email:</span> {user.email} {user.emailVerifiedAt ? <span className="ml-1 text-emerald-700">✓ confirmed</span> : <span className="ml-1 text-orange-700">not confirmed</span>}</div>
           <div><span className="text-muted">Account type:</span> {user.role === "DEVELOPER" ? "Developer" : "Client"}{isAdmin(user) ? " · Admin" : ""}</div>
+          <div><span className="text-muted">Two-factor:</span> {user.totpEnabledAt ? <span className="text-emerald-700">On</span> : "Off"} · <Link href="/account/2fa" className="font-semibold">{user.totpEnabledAt ? "Manage" : "Set up"}</Link></div>
           <div><span className="text-muted">Sign-in:</span> {[user.passwordHash && "password", user.googleId && "Google"].filter(Boolean).join(" and ") || "none"}</div>
           {user.role === "DEVELOPER" && (
             <div><span className="text-muted">Profile status:</span> {user.devStatus === "APPROVED" ? "Approved, visible to clients" : user.devStatus === "PENDING" ? "Waiting for review" : "Not approved"}</div>

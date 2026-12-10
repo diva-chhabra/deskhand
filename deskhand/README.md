@@ -51,6 +51,7 @@ Send `Authorization: Bearer <token>` (from `/auth/login`, `/auth/signup` or Goog
 | Method and path | What it does |
 | --- | --- |
 | `POST /auth/signup`, `POST /auth/login`, `POST /auth/logout` | Accounts; signup and login return `{ token, user }` |
+| `POST /auth/2fa` | Finish login for an account with two-factor on: `{ mfaToken, code }` returns `{ token, user }`. `POST /auth/login` answers `{ mfaRequired: true, mfaToken }` for such accounts |
 | `POST /auth/forgot`, `POST /auth/resend`, `GET /auth/config` | Password reset email, resend confirmation, whether Google sign-in is on |
 | `POST /me/delete` | Delete your account (password required) |
 | `GET /me`, `POST /me` | Your account; developers update rate, bio, stacks, availability |

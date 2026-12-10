@@ -4,7 +4,9 @@
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { messages, reviews, tasks, users, type User } from "@/db/schema";
-import { isAdmin } from "./auth";
+import { isAdmin, needsTwoFactor } from "./auth";
+
+const TWO_FACTOR_NEEDED = "Turn on two-factor authentication first (Account → Two-factor authentication).";
 import { catalogItem, fieldOfTask, fieldsForSkills, knownSkills, parseStacks } from "./catalog";
 import { config } from "./config";
 import { db } from "./db";
@@ -172,6 +174,7 @@ export const TaskSchema = z.object({
 export async function createTask(user: User, input: unknown): Promise<{ ok: true; id: string } | Fail> {
   if (user.role !== "CLIENT") return fail("Only client accounts can post tasks.");
   if (!user.emailVerifiedAt) return fail("Confirm your email first. We sent you a link when you signed up.");
+  if (needsTwoFactor(user)) return fail(TWO_FACTOR_NEEDED);
   const parsed = TaskSchema.safeParse(input);
   if (!parsed.success) return fail(parsed.error.issues[0].message);
   const d = parsed.data;
@@ -231,6 +234,7 @@ export async function performTaskAction(user: User, taskId: string, input: Actio
   if (input.type === "submit") action = { type: "submit", prUrl: String(input.prUrl ?? "") };
   else if (input.type === "hire") {
     if (!user.emailVerifiedAt) return fail("Confirm your email before hiring.");
+    if (needsTwoFactor(user)) return fail(TWO_FACTOR_NEEDED);
     const [dev] = await developerStats([String(input.developerId ?? "")]);
     if (!dev) return fail("Pick a developer to hire.");
     hiredName = dev.name;
@@ -238,6 +242,7 @@ export async function performTaskAction(user: User, taskId: string, input: Actio
   } else if (SIMPLE_ACTIONS.includes(input.type)) action = { type: input.type } as TaskAction;
   else return fail("Unknown action.");
   if (action.type === "accept" && !user.emailVerifiedAt) return fail("Confirm your email before accepting work.");
+  if (action.type === "accept" && needsTwoFactor(user)) return fail(TWO_FACTOR_NEEDED);
 
   try {
     await db.transaction(async (tx) => {

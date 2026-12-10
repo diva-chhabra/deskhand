@@ -24,6 +24,11 @@ export const users = sqliteTable("users", {
   passwordHash: text("password_hash"), // null for Google-only accounts
   googleId: text("google_id"),
   emailVerifiedAt: ts("email_verified_at"),
+  // Two-factor authentication (authenticator app). The secret is stored encrypted; see src/lib/totp.ts.
+  totpSecret: text("totp_secret"),
+  totpEnabledAt: ts("totp_enabled_at"), // null until the person has proved their app works
+  totpLastStep: integer("totp_last_step"), // last accepted 30-second step, so a code can't be reused
+  recoveryCodes: text("recovery_codes").notNull().default("[]"), // JSON list of hashed single-use backup codes
   // Developers stay hidden from clients until an admin approves them.
   devStatus: text("dev_status", { enum: ["PENDING", "APPROVED", "REJECTED"] }).notNull().default("PENDING"),
   deletedAt: ts("deleted_at"),
@@ -43,13 +48,13 @@ export const sessions = sqliteTable(
   (t) => [index("sessions_user_idx").on(t.userId)],
 );
 
-/** One-time links for email verification and password reset. */
+/** One-time tokens: email verification, password reset, the second-factor login step, and Google re-authentication. */
 export const authTokens = sqliteTable(
   "auth_tokens",
   {
     id: id(),
     userId: text("user_id").notNull().references(() => users.id),
-    kind: text("kind", { enum: ["VERIFY_EMAIL", "RESET_PASSWORD"] }).notNull(),
+    kind: text("kind", { enum: ["VERIFY_EMAIL", "RESET_PASSWORD", "MFA_LOGIN", "REAUTH_GOOGLE"] }).notNull(),
     tokenHash: text("token_hash").notNull().unique(),
     expiresAt: ts("expires_at").notNull(),
     usedAt: ts("used_at"),

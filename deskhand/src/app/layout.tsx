@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { logout } from "./actions";
-import { isAdmin } from "@/lib/auth";
+import { isAdmin, needsTwoFactor } from "@/lib/auth";
 import { parseStacks } from "@/lib/catalog";
 import { getCurrentUser } from "@/lib/session";
 import "./globals.css";
@@ -59,6 +59,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         {user && !user.emailVerifiedAt && (
           <div className="border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-center text-sm">
             Confirm your email to post tasks, hire and accept work. <Link href="/account" className="font-semibold">Resend the link</Link>
+          </div>
+        )}
+        {user && user.emailVerifiedAt && needsTwoFactor(user) && (
+          <div className="border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-center text-sm">
+            Turn on two-factor authentication to post tasks, hire and accept work. <Link href="/account/2fa" className="font-semibold">Set it up</Link>
           </div>
         )}
         {user?.role === "DEVELOPER" && user.emailVerifiedAt && (user.hourlyRateCents === 0 || parseStacks(user.stacks).length === 0) && (
