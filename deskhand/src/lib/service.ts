@@ -173,7 +173,7 @@ export const TaskSchema = z.object({
 /** Posts the brief. No money moves until the client hires someone. */
 export async function createTask(user: User, input: unknown): Promise<{ ok: true; id: string } | Fail> {
   if (user.role !== "CLIENT") return fail("Only client accounts can post tasks.");
-  if (!user.emailVerifiedAt) return fail("Confirm your email first. We sent you a link when you signed up.");
+  if (config.requireEmailVerification && !user.emailVerifiedAt) return fail("Confirm your email first. We sent you a link when you signed up.");
   if (needsTwoFactor(user)) return fail(TWO_FACTOR_NEEDED);
   const parsed = TaskSchema.safeParse(input);
   if (!parsed.success) return fail(parsed.error.issues[0].message);
@@ -233,7 +233,7 @@ export async function performTaskAction(user: User, taskId: string, input: Actio
   let hiredName = "";
   if (input.type === "submit") action = { type: "submit", prUrl: String(input.prUrl ?? "") };
   else if (input.type === "hire") {
-    if (!user.emailVerifiedAt) return fail("Confirm your email before hiring.");
+    if (config.requireEmailVerification && !user.emailVerifiedAt) return fail("Confirm your email before hiring.");
     if (needsTwoFactor(user)) return fail(TWO_FACTOR_NEEDED);
     const [dev] = await developerStats([String(input.developerId ?? "")]);
     if (!dev) return fail("Pick a developer to hire.");
@@ -241,7 +241,7 @@ export async function performTaskAction(user: User, taskId: string, input: Actio
     action = { type: "hire", developer: dev };
   } else if (SIMPLE_ACTIONS.includes(input.type)) action = { type: input.type } as TaskAction;
   else return fail("Unknown action.");
-  if (action.type === "accept" && !user.emailVerifiedAt) return fail("Confirm your email before accepting work.");
+  if (action.type === "accept" && config.requireEmailVerification && !user.emailVerifiedAt) return fail("Confirm your email before accepting work.");
   if (action.type === "accept" && needsTwoFactor(user)) return fail(TWO_FACTOR_NEEDED);
 
   try {

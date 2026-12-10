@@ -4,6 +4,7 @@ import { logout } from "./actions";
 import { isAdmin, needsTwoFactor } from "@/lib/auth";
 import { parseStacks } from "@/lib/catalog";
 import { getCurrentUser } from "@/lib/session";
+import { config } from "@/lib/config";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -56,7 +57,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             </nav>
           </div>
         </header>
-        {user && !user.emailVerifiedAt && (
+        {user && config.requireEmailVerification && !user.emailVerifiedAt && (
           <div className="border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-center text-sm">
             Confirm your email to post tasks, hire and accept work. <Link href="/account" className="font-semibold">Resend the link</Link>
           </div>
